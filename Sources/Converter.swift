@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 import ImageIO
 import PDFKit
+import Quartz
 import UniformTypeIdentifiers
 
 enum ConversionError: LocalizedError {
@@ -437,21 +438,52 @@ enum Converter {
         return out
     }
 
-    /// Recomprime as imagens do PDF em JPEG à resolução de ecrã. O texto continua texto.
+    /// Reduz as imagens do PDF para 150 dpi em JPEG, com um filtro Quartz (o mesmo
+    /// mecanismo do "Reduzir tamanho" da Pré-visualização, mas com melhor qualidade).
+    /// Se o filtro não estiver disponível, usa as opções do PDFKit. O texto continua texto.
     private static func compressPDF(_ input: URL) throws -> URL {
         guard let document = PDFDocument(url: input) else { throw ConversionError.unreadable }
         if document.isLocked { throw ConversionError.locked }
         let out = compressedDestination(besides: input, ext: "pdf")
-        let options: [PDFDocumentWriteOption: Any] = [
+
+        var options: [PDFDocumentWriteOption: Any] = [
             .saveImagesAsJPEGOption: true,
             .optimizeImagesForScreenOption: true,
         ]
+        if let filter = pdfFilter { options = [PDFDocumentWriteOption(rawValue: "QuartzFilter"): filter] }
         guard document.write(to: out, withOptions: options) else {
             try? FileManager.default.removeItem(at: out)
             throw ConversionError.failed(String(localized: "couldn’t save the PDF"))
         }
         return out
     }
+
+    /// Filtro Quartz criado uma vez: imagens a 150 dpi, JPEG com qualidade 0,6.
+    private static let pdfFilter: QuartzFilter? = {
+        let imageSettings: [String: Any] = [
+            "Compression Quality": 0.6,
+            "ImageCompression": "ImageJPEGCompress",
+            "ImageScaleSettings": [
+                "ImageResolution": 150,
+                "ImageScaleFactor": 0.0,
+                "ImageScaleInterpolate": true,
+                "ImageSizeMax": 0,
+                "ImageSizeMin": 0,
+            ] as [String: Any],
+        ]
+        let plist: [String: Any] = [
+            "Domains": ["Applications": true, "Printing": true],
+            "FilterData": ["ColorSettings": ["ImageSettings": imageSettings]],
+            "FilterType": 1,
+            "Name": "Conversor Compress",
+        ]
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("Conversor Compress.qfilter")
+        guard let data = try? PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0),
+              (try? data.write(to: url)) != nil
+        else { return nil }
+        let filter: QuartzFilter? = QuartzFilter(url: url)
+        return filter
+    }()
 
     /// HEVC até 1080p, no mesmo tipo de ficheiro. Se o Mac não fizer HEVC, usa H.264.
     private static func compressVideo(_ input: URL) async throws -> URL {

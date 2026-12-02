@@ -36,7 +36,7 @@ That's it. Then, in Finder, right-click a file → **Convert to…**
 | File | What Compress does |
 |---|---|
 | Image | Scales down to 2560 px on the longest side and saves with lower quality, in the same format (WebP becomes JPEG) |
-| PDF | Re-saves images as JPEG at screen resolution. Text stays selectable |
+| PDF | Scales images down to 150 dpi and saves them as JPEG. Text stays selectable |
 | Video | Re-encodes to HEVC at up to 1080p (H.264 if HEVC isn't available) |
 | Audio | Converts to AAC (.m4a). Big savings for WAV, AIFF and FLAC |
 
