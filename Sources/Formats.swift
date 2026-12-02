@@ -29,6 +29,8 @@ struct Format: Hashable, Identifiable {
     let ext: String
     let name: String
     let group: FileKind
+    /// Ícone SF Symbol para fatias que não são uma extensão (ex.: Comprimir).
+    var symbol: String? = nil
     var id: String { ext }
 
     static let pdf  = Format(ext: "pdf",  name: "PDF",        group: .pdf)
@@ -56,13 +58,17 @@ struct Format: Hashable, Identifiable {
     static let mov  = Format(ext: "mov",  name: "QuickTime",  group: .video)
     static let m4v  = Format(ext: "m4v",  name: "M4V",        group: .video)
 
+    /// Mesmo formato, ficheiro mais pequeno. `ext` aqui é só um identificador.
+    static let compress = Format(ext: "compress", name: String(localized: "Compress"), group: .image,
+                                 symbol: "arrow.down.right.and.arrow.up.left")
+
     static func targets(for kind: FileKind) -> [Format] {
         switch kind {
         case .text:  [.pdf, .docx, .txt, .rtf, .html, .odt, .doc]
-        case .image: [.jpg, .png, .heic, .pdf, .tiff, .gif, .bmp, .webp].filter { $0.group != .image || Converter.canWriteImage($0.ext) }
-        case .pdf:   [.png, .jpg, .txt, .docx, .rtf]
-        case .audio: [.m4a, .wav, .aiff, .flac]
-        case .video: [.mp4, .mov, .m4v, .m4a]
+        case .image: [.jpg, .png, .heic, .pdf, .tiff, .gif, .bmp, .webp].filter { $0.group != .image || Converter.canWriteImage($0.ext) } + [.compress]
+        case .pdf:   [.png, .jpg, .txt, .docx, .rtf, .compress]
+        case .audio: [.m4a, .wav, .aiff, .flac, .compress]
+        case .video: [.mp4, .mov, .m4v, .m4a, .compress]
         }
     }
 

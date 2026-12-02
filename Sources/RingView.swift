@@ -43,6 +43,11 @@ struct RingView: View {
                     Text(outputs.count == 1 ? shortened(outputs[0].lastPathComponent) : String(localized: "\(outputs.count) files created"))
                         .font(.system(size: 12, weight: .semibold))
                         .lineLimit(1)
+                    if let savings = model.savings {
+                        Text(savings)
+                            .font(.system(size: 10.5, weight: .medium))
+                            .opacity(0.75)
+                    }
                     if !failures.isEmpty {
                         Text("\(failures.count) failed")
                             .font(.system(size: 10.5))
@@ -128,9 +133,14 @@ private struct PieSlice: View {
                 shape.fill(.white.opacity(isHovered ? 0.2 : 0))
                 shape.stroke(.white.opacity(isHovered ? 0.35 : 0.1), lineWidth: 1)
 
-                VStack(spacing: 0) {
-                    Text(".\(format.ext)")
-                        .font(.system(size: 14, weight: .bold, design: .rounded))
+                VStack(spacing: format.symbol == nil ? 0 : 3) {
+                    if let symbol = format.symbol {
+                        Image(systemName: symbol)
+                            .font(.system(size: 14, weight: .bold))
+                    } else {
+                        Text(".\(format.ext)")
+                            .font(.system(size: 14, weight: .bold, design: .rounded))
+                    }
                     Text(format.name)
                         .font(.system(size: 8, weight: .medium))
                         .opacity(0.8)
@@ -206,11 +216,18 @@ private struct Hub: View {
             case .picking:
                 VStack(spacing: 4) {
                     if let format = model.hovered {
-                        Image(systemName: "arrow.right")
-                            .font(.system(size: 13, weight: .bold))
-                            .opacity(0.7)
-                        Text(".\(format.ext)")
-                            .font(.system(size: 17, weight: .bold, design: .rounded))
+                        if let symbol = format.symbol {
+                            Image(systemName: symbol)
+                                .font(.system(size: 17, weight: .bold))
+                            Text(format.name)
+                                .font(.system(size: 11, weight: .semibold))
+                        } else {
+                            Image(systemName: "arrow.right")
+                                .font(.system(size: 13, weight: .bold))
+                                .opacity(0.7)
+                            Text(".\(format.ext)")
+                                .font(.system(size: 17, weight: .bold, design: .rounded))
+                        }
                     } else {
                         FileIcons(files: model.files)
                         Text(model.files.count == 1 ? model.files[0].lastPathComponent : String(localized: "\(model.files.count) files"))

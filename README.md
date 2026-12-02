@@ -31,6 +31,17 @@ That's it. Then, in Finder, right-click a file → **Convert to…**
 | Audio (MP3, M4A, WAV, AIFF, FLAC…) | M4A (AAC), WAV, AIFF, FLAC |
 | Video (MOV, MP4, M4V) | MP4, MOV, M4V, M4A (sound only) |
 
+**Compress.** Images, PDFs, videos and audio also get a **Compress** slice. It saves a smaller copy next to the original, e.g. `photo (compressed).jpg`, and shows how much it saved:
+
+| File | What Compress does |
+|---|---|
+| Image | Scales down to 2560 px on the longest side and saves with lower quality, in the same format (WebP becomes JPEG) |
+| PDF | Re-saves images as JPEG at screen resolution. Text stays selectable |
+| Video | Re-encodes to HEVC at up to 1080p (H.264 if HEVC isn't available) |
+| Audio | Converts to AAC (.m4a). Big savings for WAV, AIFF and FLAC |
+
+If the copy wouldn't be at least 5% smaller, nothing is saved and the ring says so. Animated GIFs aren't compressed yet.
+
 You can select several files of the same kind at once. A multi-page PDF turned into images goes into a `name (pages)` folder.
 
 **Limitations.** macOS can't *write* MP3 or WebP, so those aren't offered as outputs (reading them works). MKV and AVI videos aren't supported. PDF → Word keeps the text, not the layout.
@@ -72,14 +83,14 @@ How it's put together:
 | `Sources/RingView.swift` | The ring (pie slices, centre, result) |
 | `Sources/RingModel.swift` | State: files, formats, converting, done |
 | `Sources/Formats.swift` | File kinds and which formats each one offers |
-| `Sources/Converter.swift` | The conversions (AppKit, ImageIO, PDFKit, AVFoundation, `afconvert`) |
+| `Sources/Converter.swift` | The conversions and compression (AppKit, ImageIO, PDFKit, AVFoundation, `afconvert`) |
 | `Resources/*.lproj` | Translations |
 
 ---
 
 ## 🇵🇹 Em português
 
-O Conversor converte ficheiros a partir do Finder: **botão direito num ficheiro → Converter para…** e escolhes o formato no círculo que abre por cima do ficheiro. O ficheiro novo fica ao lado do original. Não tem janela nem ícone no Dock e não usa a internet.
+O Conversor converte ficheiros a partir do Finder: **botão direito num ficheiro → Converter para…** e escolhes o formato no círculo que abre por cima do ficheiro. O ficheiro novo fica ao lado do original. Imagens, PDFs, vídeos e áudio têm também a fatia **Comprimir**, que guarda uma cópia mais pequena (`foto (comprimido).jpg`) e mostra quanto poupou. Não tem janela nem ícone no Dock e não usa a internet.
 
 **Instalar:** abre o Terminal e cola:
 

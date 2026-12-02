@@ -17,6 +17,8 @@ final class RingModel: ObservableObject {
     @Published private(set) var phase: Phase = .picking
     @Published var open = false
     @Published var hovered: Format?
+    /// Depois de comprimir: "4,2 MB → 1,1 MB".
+    @Published private(set) var savings: String?
 
     /// Pedido para fechar o anel (o controlador trata da janela).
     var onDismiss: () -> Void = {}
@@ -30,6 +32,7 @@ final class RingModel: ObservableObject {
         }
         hovered = nil
         open = false
+        savings = nil
         guard let first = urls.first else {
             files = []; kind = nil; targets = []
             phase = .failed(String(localized: "Choose a file (folders don’t work)."))
@@ -58,15 +61,20 @@ final class RingModel: ObservableObject {
         withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
             open = false
             hovered = nil
+            savings = nil
             phase = .working(format)
         }
         Task {
             let started = ContinuousClock.now
             var outputs: [URL] = []
             var failures: [String] = []
+            var before: Int64 = 0, after: Int64 = 0
             for file in files {
                 do {
-                    outputs.append(try await Converter.convert(file, kind: kind, to: format))
+                    let output = try await Converter.convert(file, kind: kind, to: format)
+                    outputs.append(output)
+                    before += Converter.fileSize(file)
+                    after += Converter.fileSize(output)
                 } catch {
                     failures.append(files.count == 1 ? error.localizedDescription : "\(file.lastPathComponent): \(error.localizedDescription)")
                 }
@@ -74,12 +82,18 @@ final class RingModel: ObservableObject {
             let result: Phase = outputs.isEmpty
                 ? .failed(failures.joined(separator: "\n"))
                 : .done(outputs, failures: failures)
+            if format == .compress, !outputs.isEmpty {
+                let bytes = ByteCountFormatter()
+                bytes.countStyle = .file
+                savings = "\(bytes.string(fromByteCount: before)) → \(bytes.string(fromByteCount: after))"
+            }
             // Deixa as bolhas acabarem de recolher antes de mostrar o resultado.
             try? await Task.sleep(until: started + .milliseconds(380))
             withAnimation(.spring(response: 0.4, dampingFraction: 0.7)) { phase = result }
 
             // Fecha sozinho; os erros ficam mais tempo para dar para ler.
-            let wait: Duration = failures.isEmpty ? .milliseconds(1400) : .seconds(5)
+            // Depois de comprimir fica um pouco mais, para dar para ler quanto se poupou.
+            let wait: Duration = !failures.isEmpty ? .seconds(5) : savings != nil ? .milliseconds(2600) : .milliseconds(1400)
             try? await Task.sleep(for: wait)
             if phase == result { onDismiss() }
         }

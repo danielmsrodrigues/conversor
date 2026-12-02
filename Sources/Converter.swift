@@ -8,6 +8,8 @@ enum ConversionError: LocalizedError {
     case unreadable
     case locked
     case unsupported
+    case alreadySmall
+    case animated
     case failed(String)
 
     var errorDescription: String? {
@@ -15,6 +17,8 @@ enum ConversionError: LocalizedError {
         case .unreadable: String(localized: "Couldn’t open the file.")
         case .locked: String(localized: "The PDF is password protected.")
         case .unsupported: String(localized: "This conversion isn’t supported for this file.")
+        case .alreadySmall: String(localized: "This file is already as small as it gets.")
+        case .animated: String(localized: "Animated images can’t be compressed yet.")
         case .failed(let detail): detail.isEmpty ? String(localized: "The conversion failed.") : String(localized: "The conversion failed: \(detail)")
         }
     }
@@ -25,6 +29,7 @@ enum Converter {
 
     /// Converte `input` para `format` e devolve o ficheiro (ou pasta) criado ao lado do original.
     static func convert(_ input: URL, kind: FileKind, to format: Format) async throws -> URL {
+        if format == .compress { return try await compress(input, kind: kind) }
         switch kind {
         case .text:  return try await MainActor.run { try convertText(input, to: format) }
         case .image: return try convertImage(input, to: format)
@@ -182,7 +187,7 @@ enum Converter {
         return out
     }
 
-    private static func writeImage(_ image: CGImage, to url: URL, ext: String, properties: [CFString: Any] = [:]) throws {
+    private static func writeImage(_ image: CGImage, to url: URL, ext: String, properties: [CFString: Any] = [:], quality: Double = 0.9) throws {
         var image = image
         // JPEG e BMP não têm transparência: põe fundo branco em vez de preto.
         if ["jpg", "bmp"].contains(ext), image.alphaInfo != .none, image.alphaInfo != .noneSkipLast, image.alphaInfo != .noneSkipFirst {
@@ -192,7 +197,7 @@ enum Converter {
             throw ConversionError.unsupported
         }
         var options = properties
-        options[kCGImageDestinationLossyCompressionQuality] = 0.9
+        options[kCGImageDestinationLossyCompressionQuality] = quality
         CGImageDestinationAddImage(destination, image, options as CFDictionary)
         guard CGImageDestinationFinalize(destination) else {
             try? FileManager.default.removeItem(at: url)
@@ -348,6 +353,144 @@ enum Converter {
         let out = destination(besides: input, ext: format.ext)
         do {
             try await session.export(to: out, as: fileType)
+        } catch {
+            try? FileManager.default.removeItem(at: out)
+            throw ConversionError.failed(error.localizedDescription)
+        }
+        return out
+    }
+
+    // MARK: - Comprimir
+
+    /// Imagens maiores do que isto (no lado maior) são reduzidas ao comprimir.
+    static let maxCompressedPixels = 2560
+
+    /// Cria uma cópia mais pequena ao lado do original: `foto (comprimido).jpg`.
+    /// Se não ficar pelo menos 5% mais pequena, apaga a cópia e avisa.
+    static func compress(_ input: URL, kind: FileKind) async throws -> URL {
+        let out: URL = switch kind {
+        case .image: try compressImage(input)
+        case .pdf:   try compressPDF(input)
+        case .video: try await compressVideo(input)
+        case .audio: try await compressAudio(input)
+        case .text:  throw ConversionError.unsupported
+        }
+        let before = fileSize(input), after = fileSize(out)
+        if before > 0, after >= before * 95 / 100 {
+            try? FileManager.default.removeItem(at: out)
+            throw ConversionError.alreadySmall
+        }
+        return out
+    }
+
+    static func fileSize(_ url: URL) -> Int64 {
+        Int64((try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
+    }
+
+    private static func compressedDestination(besides input: URL, ext: String) -> URL {
+        destination(besides: input, ext: ext, suffix: String(localized: " (compressed)"))
+    }
+
+    /// Reduz para no máximo 2560 px e grava com menos qualidade, no mesmo formato.
+    private static func compressImage(_ input: URL) throws -> URL {
+        guard let source = CGImageSourceCreateWithURL(input as CFURL, nil) else { throw ConversionError.unreadable }
+        if CGImageSourceGetCount(source) > 1 { throw ConversionError.animated }
+        var properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] ?? [:]
+        let width = properties[kCGImagePropertyPixelWidth] as? Int ?? 0
+        let height = properties[kCGImagePropertyPixelHeight] as? Int ?? 0
+        let longest = max(width, height)
+        guard longest > 0 else { throw ConversionError.unreadable }
+
+        // A miniatura já vem rodada, por isso a orientação passa a ser a normal.
+        let thumbnailOptions: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: min(longest, maxCompressedPixels),
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbnailOptions as CFDictionary) else {
+            throw ConversionError.unreadable
+        }
+        properties[kCGImagePropertyOrientation] = 1
+        properties[kCGImagePropertyPixelWidth] = nil
+        properties[kCGImagePropertyPixelHeight] = nil
+        if var tiff = properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any] {
+            tiff[kCGImagePropertyTIFFOrientation] = 1
+            properties[kCGImagePropertyTIFFDictionary] = tiff
+        }
+
+        // Mesmo formato sempre que o macOS o consiga gravar (WebP não: passa a JPEG).
+        var ext = Format.normalized(input.pathExtension)
+        if !canWriteImage(ext) { ext = "jpg" }
+        let quality: Double = switch ext {
+        case "jpg": 0.7
+        case "heic": 0.6
+        default: 1
+        }
+        if ext == "tiff" {
+            var tiff = properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any] ?? [:]
+            tiff[kCGImagePropertyTIFFCompression] = 5 // LZW, sem perdas
+            properties[kCGImagePropertyTIFFDictionary] = tiff
+        }
+
+        let out = compressedDestination(besides: input, ext: ext)
+        try writeImage(image, to: out, ext: ext, properties: properties, quality: quality)
+        return out
+    }
+
+    /// Recomprime as imagens do PDF em JPEG à resolução de ecrã. O texto continua texto.
+    private static func compressPDF(_ input: URL) throws -> URL {
+        guard let document = PDFDocument(url: input) else { throw ConversionError.unreadable }
+        if document.isLocked { throw ConversionError.locked }
+        let out = compressedDestination(besides: input, ext: "pdf")
+        let options: [PDFDocumentWriteOption: Any] = [
+            .saveImagesAsJPEGOption: true,
+            .optimizeImagesForScreenOption: true,
+        ]
+        guard document.write(to: out, withOptions: options) else {
+            try? FileManager.default.removeItem(at: out)
+            throw ConversionError.failed(String(localized: "couldn’t save the PDF"))
+        }
+        return out
+    }
+
+    /// HEVC até 1080p, no mesmo tipo de ficheiro. Se o Mac não fizer HEVC, usa H.264.
+    private static func compressVideo(_ input: URL) async throws -> URL {
+        let asset = AVURLAsset(url: input)
+        let ext = Format.normalized(input.pathExtension)
+        let fileType: AVFileType = switch ext {
+        case "mov": .mov
+        case "m4v": .m4v
+        default: .mp4
+        }
+        var chosen: String?
+        for preset in [AVAssetExportPresetHEVC1920x1080, AVAssetExportPreset1920x1080] {
+            if await AVAssetExportSession.compatibility(ofExportPreset: preset, with: asset, outputFileType: fileType) {
+                chosen = preset
+                break
+            }
+        }
+        guard let chosen, let session = AVAssetExportSession(asset: asset, presetName: chosen) else {
+            throw ConversionError.unsupported
+        }
+        let out = compressedDestination(besides: input, ext: fileType == .mp4 ? "mp4" : ext)
+        do {
+            try await session.export(to: out, as: fileType)
+        } catch {
+            try? FileManager.default.removeItem(at: out)
+            throw ConversionError.failed(error.localizedDescription)
+        }
+        return out
+    }
+
+    /// Áudio em AAC (.m4a): WAV, AIFF e FLAC ficam muito mais pequenos.
+    private static func compressAudio(_ input: URL) async throws -> URL {
+        let asset = AVURLAsset(url: input)
+        guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) else {
+            throw ConversionError.unsupported
+        }
+        let out = compressedDestination(besides: input, ext: "m4a")
+        do {
+            try await session.export(to: out, as: .m4a)
         } catch {
             try? FileManager.default.removeItem(at: out)
             throw ConversionError.failed(error.localizedDescription)

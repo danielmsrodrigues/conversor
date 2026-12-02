@@ -30,3 +30,8 @@
 "Word 97" = "Word 97";
 "Rich Text" = "Rich Text";
 "OpenDocument" = "OpenDocument";
+
+"Compress" = "Comprimir";
+" (compressed)" = " (comprimido)";
+"This file is already as small as it gets." = "Este ficheiro já não fica mais pequeno.";
+"Animated images can’t be compressed yet." = "Ainda não sei comprimir imagens animadas.";
